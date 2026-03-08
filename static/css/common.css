@@ -1,0 +1,182 @@
+/*
+Copyright (C) 2021  Qijun Gu
+
+This file is part of Screenshare.
+
+Screenshare is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Screenshare is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Screenshare. If not, see <https://www.gnu.org/licenses/>.
+*/
+
+.fullwidth {
+    width: 100%;
+}
+
+.livescreen {
+    height: calc(100vh - 120px);
+    max-height: calc(100vh - 120px);
+    object-fit: contain;
+    background: #000;
+    display: block;
+    margin: 0 auto;
+}
+
+body {
+    overflow: hidden;
+    background: #1a1a1a;
+}
+
+.container.fullwidth {
+    width: 100%;
+    padding: 0;
+    margin: 0;
+}
+
+.center {
+    text-align: center;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: calc(100vh - 50px);
+}
+
+.navbar {
+    margin-bottom: 0;
+    border-radius: 0;
+    background: #2c3e50;
+    border: none;
+}
+
+.navbar-default .navbar-brand {
+    color: #fff;
+}
+
+.navbar-default .navbar-text {
+    color: #ddd;
+}
+
+#header {
+    background: #2c3e50;
+    padding: 10px 0;
+}
+
+.homepage {
+    background: #1a1a1a;
+}
+
+@media (max-width: 768px) {
+    .livescreen {
+        height: auto;
+        max-height: calc(100vh - 180px);
+        width: 100%;
+    }
+    
+    .center {
+        height: auto;
+        min-height: calc(100vh - 180px);
+    }
+    
+    .navbar-nav {
+        margin: 0;
+    }
+    
+    .navbar-nav > li > span {
+        padding: 10px 15px;
+        display: block;
+    }
+    
+    .control-panel {
+        font-size: 12px;
+    }
+    
+    .control-panel h4 {
+        font-size: 14px;
+    }
+    
+    .chat-container {
+        max-height: 250px;
+    }
+    
+    .chat-messages {
+        max-height: 150px;
+    }
+}
+
+@media (max-width: 480px) {
+    .navbar-brand {
+        font-size: 14px;
+    }
+    
+    .navbar-nav > li > span {
+        font-size: 11px;
+        padding: 10px 10px;
+    }
+    
+    #fps-display, #clients-display {
+        display: none;
+    }
+}
+
+.control-panel .btn {
+    width: 100%;
+    margin-bottom: 5px;
+}
+
+.chat-container {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.chat-messages::-webkit-scrollbar {
+    width: 5px;
+}
+
+.chat-messages::-webkit-scrollbar-track {
+    background: rgba(0,0,0,0.2);
+}
+
+.chat-messages::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.3);
+    border-radius: 3px;
+}
+
+input[type="range"] {
+    -webkit-appearance: none;
+    height: 5px;
+    background: rgba(255,255,255,0.3);
+    border-radius: 3px;
+    outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 15px;
+    height: 15px;
+    background: #4da6ff;
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+.quality-btn:hover {
+    background: rgba(255,255,255,0.4);
+}
+
+.btn-danger {
+    background: #dc3545;
+}
+
+.btn-success {
+    background: #28a745;
+}
+
+.btn-info {
+    background: #17a2b8;
+}

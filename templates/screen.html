@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Screen Share</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/css/bootstrap.min.css">
+    <style>
+        html, body { width: 100%; height: 100%; }
+        body { background: #000; margin: 0; padding: 0; overflow: hidden; }
+        .livescreen { width: 100vw; height: 100vh; height: 100dvh; object-fit: cover; background: #000; display: block; }
+        .control-panel { position: fixed; bottom: 10px; right: 10px; background: rgba(0,0,0,0.85); padding: 15px; border-radius: 8px; z-index: 1000; color: white; max-width: 280px; }
+        .control-panel h4 { margin: 0 0 10px 0; color: #fff; }
+        .control-panel label { display: block; margin-bottom: 5px; font-size: 12px; }
+        .control-panel input[type="range"] { width: 100%; }
+        .fullscreen-btn { position: fixed; right: 16px; top: 16px; z-index: 3000; background: rgba(0,0,0,0.75); color: #fff; border: 1px solid rgba(255,255,255,0.35); border-radius: 6px; padding: 8px 10px; cursor: pointer; }
+        .fullscreen-btn:hover { background: rgba(255,255,255,0.18); }
+        .host-btn { position: fixed; left: 10px; top: 10px; z-index: 1200; background: rgba(0,0,0,0.75); color: #fff; border: 1px solid rgba(255,255,255,0.35); border-radius: 6px; padding: 8px 10px; cursor: pointer; }
+        .host-btn:hover { background: rgba(255,255,255,0.18); }
+        @media (max-width: 768px) {
+            .control-panel { left: 10px; right: 10px; max-width: none; bottom: auto; top: 120px; }
+        }
+    </style>
+</head>
+<body>
+    <button class="fullscreen-btn" id="fullscreen-btn" onclick="enterFullscreen()">Full Screen</button>
+    
+    <video class="livescreen" id="livescreen" autoplay playsinline></video>
+    <img class="livescreen" id="livescreen-fallback" style="display:none;" alt="screen stream">
+    
+    {% if is_host %}
+    <button class="host-btn" id="host-start">Start Broadcast</button>
+    <div class="control-panel" id="control-panel">
+        <h4>Host Settings</h4>
+        <div class="form-group">
+            <label>Quality: <span id="quality-value">70</span>%</label>
+            <input type="range" id="quality-slider" min="10" max="95" value="70">
+        </div>
+        <div class="form-group">
+            <label>FPS: <span id="fps-value">20</span></label>
+            <input type="range" id="fps-slider" min="1" max="30" value="20">
+        </div>
+    </div>
+    {% endif %}
+    
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+        var isHost = {{ 'true' if is_host else 'false' }};
+        var socket = null;
+        var localStream = null;
+        var peerConnections = {};
+        var viewerPc = null;
+        var viewerRetryTimer = null;
+        var webrtcStarted = false;
+        var fallbackStarted = false;
+        var fallbackAudio = null;
+        var preferFallback = /tv|tizen|web0s|smarttv|aft|hbbtv|netcast/i.test(navigator.userAgent || '');
+        var rtcConfig = {
+            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+        };
+        
+        $(function() {
+            if (!isHost && preferFallback) {
+                startFallbackStream('tv-prefer-fallback');
+            } else {
+                setupSocket();
+            }
+            setupFullscreen();
+            setupEvents();
+        });
+        
+        function setupSocket() {
+            socket = io();
+
+            socket.on('connect', function() {
+                socket.emit('register-role', { role: isHost ? 'host' : 'viewer' });
+                if (isHost) {
+                    startHostCapture();
+                } else {
+                    setTimeout(function() {
+                        if (!webrtcStarted) {
+                            startFallbackStream('webrtc-timeout');
+                        }
+                    }, 6000);
+                }
+            });
+
+            socket.on('no-host', function() {
+                if (isHost) return;
+                clearTimeout(viewerRetryTimer);
+                viewerRetryTimer = setTimeout(function() {
+                    if (socket && socket.connected) {
+                        socket.emit('register-role', { role: 'viewer' });
+                    }
+                }, 2000);
+            });
+
+            socket.on('host-offline', function() {
+                if (viewerPc) {
+                    try { viewerPc.close(); } catch (e) {}
+                    viewerPc = null;
+                }
+                if (!isHost) {
+                    startFallbackStream('host-offline');
+                }
+            });
+
+            socket.on('new-viewer', async function(data) {
+                if (!isHost || !data || !data.viewer_sid) return;
+                await createHostPeer(data.viewer_sid);
+            });
+
+            socket.on('webrtc-offer', async function(data) {
+                if (isHost) return;
+                await handleViewerOffer(data);
+            });
+
+            socket.on('webrtc-answer', async function(data) {
+                if (!isHost || !data || !data.from) return;
+                var pc = peerConnections[data.from];
+                if (!pc) return;
+                try {
+                    await pc.setRemoteDescription({ type: data.type, sdp: data.sdp });
+                } catch (e) {
+                    socket.emit('client-log', { message: 'host setRemoteDescription failed: ' + (e && e.message ? e.message : e) });
+                }
+            });
+
+            socket.on('webrtc-ice', async function(data) {
+                if (!data || !data.candidate) return;
+                try {
+                    if (isHost) {
+                        var hostPc = peerConnections[data.from];
+                        if (hostPc) await hostPc.addIceCandidate(data.candidate);
+                    } else if (viewerPc) {
+                        await viewerPc.addIceCandidate(data.candidate);
+                    }
+                } catch (e) {
+                    socket.emit('client-log', { message: 'addIceCandidate failed: ' + (e && e.message ? e.message : e) });
+                }
+            });
+        }
+
+        async function startHostCapture() {
+            if (!isHost || localStream) return;
+            try {
+                localStream = await navigator.mediaDevices.getDisplayMedia({
+                    video: { frameRate: 30 },
+                    audio: true
+                });
+                var videoEl = document.getElementById('livescreen');
+                videoEl.srcObject = localStream;
+                videoEl.muted = true;
+                var p = videoEl.play();
+                if (p && typeof p.catch === 'function') p.catch(function() {});
+
+                var vtrack = localStream.getVideoTracks()[0];
+                if (vtrack) {
+                    vtrack.onended = function() {
+                        localStream = null;
+                        Object.keys(peerConnections).forEach(function(k) {
+                            try { peerConnections[k].close(); } catch (e) {}
+                            delete peerConnections[k];
+                        });
+                    };
+                }
+            } catch (e) {
+                alert('Broadcast start failed. Open host on http://127.0.0.1:5000/?mode=host and allow screen + audio sharing.');
+            }
+        }
+
+        async function createHostPeer(viewerSid) {
+            if (!localStream) {
+                await startHostCapture();
+            }
+            if (!localStream) return;
+
+            var pc = new RTCPeerConnection(rtcConfig);
+            peerConnections[viewerSid] = pc;
+
+            localStream.getTracks().forEach(function(track) {
+                pc.addTrack(track, localStream);
+            });
+
+            pc.onicecandidate = function(event) {
+                if (event.candidate) {
+                    socket.emit('webrtc-ice', { to: viewerSid, candidate: event.candidate });
+                }
+            };
+
+            pc.onconnectionstatechange = function() {
+                var state = pc.connectionState;
+                if (state === 'failed' || state === 'disconnected' || state === 'closed') {
+                    try { pc.close(); } catch (e) {}
+                    delete peerConnections[viewerSid];
+                }
+            };
+
+            var offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            socket.emit('webrtc-offer', { to: viewerSid, sdp: offer.sdp, type: offer.type });
+        }
+
+        async function handleViewerOffer(data) {
+            if (!data || !data.sdp || !data.type || !data.from) return;
+
+            if (viewerPc) {
+                try { viewerPc.close(); } catch (e) {}
+            }
+            viewerPc = new RTCPeerConnection(rtcConfig);
+
+            viewerPc.ontrack = function(event) {
+                if (event.streams && event.streams[0]) {
+                    webrtcStarted = true;
+                    var videoEl = document.getElementById('livescreen');
+                    var imgEl = document.getElementById('livescreen-fallback');
+                    imgEl.style.display = 'none';
+                    videoEl.style.display = 'block';
+                    videoEl.srcObject = event.streams[0];
+                    var p = videoEl.play();
+                    if (p && typeof p.catch === 'function') p.catch(function() {});
+                }
+            };
+
+            viewerPc.onicecandidate = function(event) {
+                if (event.candidate) {
+                    socket.emit('webrtc-ice', { to: data.from, candidate: event.candidate });
+                }
+            };
+
+            try {
+                await viewerPc.setRemoteDescription({ type: data.type, sdp: data.sdp });
+                var answer = await viewerPc.createAnswer();
+                await viewerPc.setLocalDescription(answer);
+                socket.emit('webrtc-answer', { to: data.from, sdp: answer.sdp, type: answer.type });
+            } catch (e) {
+                socket.emit('client-log', { message: 'viewer offer handling failed: ' + (e && e.message ? e.message : e) });
+                startFallbackStream('viewer-offer-failed');
+            }
+        }
+
+        function startFallbackStream(reason) {
+            if (isHost || fallbackStarted) return;
+            fallbackStarted = true;
+            if (socket && socket.connected) {
+                socket.emit('client-log', { message: 'fallback-started: ' + reason });
+            }
+
+            var videoEl = document.getElementById('livescreen');
+            var imgEl = document.getElementById('livescreen-fallback');
+            try {
+                if (viewerPc) {
+                    viewerPc.close();
+                    viewerPc = null;
+                }
+            } catch (e) {}
+
+            videoEl.style.display = 'none';
+            imgEl.style.display = 'block';
+            imgEl.src = '/stream.mjpg?quality=70&_ts=' + Date.now();
+
+            if (!fallbackAudio) {
+                fallbackAudio = new Audio('/audio.ogg?ts=' + Date.now());
+                fallbackAudio.autoplay = true;
+                fallbackAudio.preload = 'none';
+                fallbackAudio.onerror = function() {
+                    fallbackAudio = new Audio('/audio.wav?ts=' + Date.now());
+                    fallbackAudio.autoplay = true;
+                    fallbackAudio.preload = 'none';
+                    var p2 = fallbackAudio.play();
+                    if (p2 && typeof p2.catch === 'function') p2.catch(function() {});
+                };
+            }
+            var p = fallbackAudio.play();
+            if (p && typeof p.catch === 'function') p.catch(function() {});
+        }
+        
+        function setupEvents() {
+            $('#host-start').on('click', function() {
+                startHostCapture();
+            });
+
+            $('#quality-slider').on('input', function() {
+                $('#quality-value').text($(this).val());
+            });
+
+            $('#quality-slider').on('change', function() {
+                $.ajax({
+                    url: '/settings/',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({ quality: parseInt($(this).val(), 10) })
+                });
+            });
+
+            $('#fps-slider').on('input', function() {
+                $('#fps-value').text($(this).val());
+            });
+
+            $('#fps-slider').on('change', function() {
+                $.ajax({
+                    url: '/settings/',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({ fps: parseInt($(this).val(), 10) })
+                });
+            });
+        }
+
+        function setupFullscreen() {
+            // Browsers often block fullscreen until user interaction; try both.
+            enterFullscreen();
+            $(document).one('click keydown touchstart', function() {
+                enterFullscreen();
+                var v = document.getElementById('livescreen');
+                var p = v.play();
+                if (p && typeof p.catch === 'function') {
+                    p.catch(function() {});
+                }
+            });
+            $(document).on('fullscreenchange webkitfullscreenchange msfullscreenchange', function() {
+                $('#fullscreen-btn').toggle(!isInFullscreen());
+            });
+            $('#fullscreen-btn').toggle(!isInFullscreen());
+        }
+
+        function isInFullscreen() {
+            return !!(
+                document.fullscreenElement ||
+                document.webkitFullscreenElement ||
+                document.msFullscreenElement
+            );
+        }
+
+        function enterFullscreen() {
+            var el = document.documentElement;
+            var req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+            if (req && !isInFullscreen()) {
+                try { req.call(el); } catch (e) {}
+            }
+        }
+        
+    </script>
+</body>
+</html>
