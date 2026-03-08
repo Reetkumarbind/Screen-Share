@@ -1,0 +1,9 @@
+flask
+flask-bootstrap
+flask-socketio
+pyscreenshot
+pyopenssl
+pillow
+opencv-python
+numpy
+waitress
