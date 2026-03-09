@@ -23,7 +23,7 @@
     </style>
 </head>
 <body>
-    <button class="fullscreen-btn" id="fullscreen-btn" onclick="enterFullscreen()">Full Screen</button>
+    <button class="fullscreen-btn" id="fullscreen-btn" onclick="enterFullscreen()" {% if not is_host %}style="display:none;"{% endif %}>Full Screen</button>
     
     <video class="livescreen" id="livescreen" autoplay playsinline></video>
     <img class="livescreen" id="livescreen-fallback" style="display:none;" alt="screen stream">
@@ -59,6 +59,7 @@
         var rtcConfig = {
             iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
         };
+        var remoteControlEnabled = true;
         
         $(function() {
             if (!isHost && preferFallback) {
@@ -68,6 +69,7 @@
             }
             setupFullscreen();
             setupEvents();
+            setupInputEvents();
         });
         
         function setupSocket() {
@@ -323,6 +325,132 @@
                 $('#fullscreen-btn').toggle(!isInFullscreen());
             });
             $('#fullscreen-btn').toggle(!isInFullscreen());
+        }
+
+        function sendInput(event) {
+            if (isHost) return;
+            
+            var livescreen = document.getElementById('livescreen');
+            var fallback = document.getElementById('livescreen-fallback');
+            var element = livescreen.style.display !== 'none' ? livescreen : fallback;
+            
+            if (!element) return;
+            
+            var rect = element.getBoundingClientRect();
+            var x = event.clientX - rect.left;
+            var y = event.clientY - rect.top;
+            
+            // Normalize coordinates to 0-1 range
+            var relX = x / rect.width;
+            var relY = y / rect.height;
+            
+            // Clamp to 0-1
+            relX = Math.max(0, Math.min(1, relX));
+            relY = Math.max(0, Math.min(1, relY));
+            
+            var inputEvent = {
+                type: event.type,
+                x: relX,
+                y: relY,
+                button: event.button || 0
+            };
+            
+            $.ajax({
+                url: '/input/',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(inputEvent),
+                error: function() { }
+            });
+        }
+
+        function setupInputEvents() {
+            if (isHost) return;
+            
+            var container = document.body;
+            
+            container.addEventListener('click', function(e) {
+                if (remoteControlEnabled) sendInput(e);
+            });
+            
+            container.addEventListener('touchstart', function(e) {
+                if (!remoteControlEnabled) return;
+                if (e.touches.length > 0) {
+                    var touch = e.touches[0];
+                    var clickEvent = new MouseEvent('click', {
+                        clientX: touch.clientX,
+                        clientY: touch.clientY
+                    });
+                    sendInput(clickEvent);
+                }
+            });
+            
+            container.addEventListener('touchmove', function(e) {
+                if (!remoteControlEnabled) return;
+                if (e.touches.length > 0) {
+                    e.preventDefault();
+                    var touch = e.touches[0];
+                    var moveEvent = new MouseEvent('mousemove', {
+                        clientX: touch.clientX,
+                        clientY: touch.clientY
+                    });
+                    sendInput(moveEvent);
+                }
+            }, false);
+            
+            container.addEventListener('wheel', function(e) {
+                if (!remoteControlEnabled) return;
+                e.preventDefault();
+                var scrollEvent = {
+                    type: 'wheel',
+                    x: e.clientX / window.innerWidth,
+                    y: e.clientY / window.innerHeight,
+                    deltaY: e.deltaY > 0 ? 1 : -1,
+                    button: 0
+                };
+                $.ajax({
+                    url: '/input/',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(scrollEvent),
+                    error: function() { }
+                });
+            }, false);
+            
+            // Keyboard input handling
+            document.addEventListener('keydown', function(e) {
+                if (!remoteControlEnabled) return;
+                var keyEvent = {
+                    type: 'keydown',
+                    keyCode: e.keyCode,
+                    which: e.which,
+                    key: e.key
+                };
+                $.ajax({
+                    url: '/input/',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(keyEvent),
+                    error: function() { }
+                });
+            });
+            
+            document.addEventListener('keyup', function(e) {
+                if (!remoteControlEnabled) return;
+                var keyEvent = {
+                    type: 'keyup',
+                    keyCode: e.keyCode,
+                    which: e.which,
+                    key: e.key
+                };
+                $.ajax({
+                    url: '/input/',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(keyEvent),
+                    error: function() { }
+                });
+            });
         }
 
         function isInFullscreen() {

@@ -31,7 +31,7 @@ class Screen:
         self.screenbuf = b""
         self.password = ""
         self.clients = set()
-        self.view_only = True
+        self.view_only = False
         self.chat_messages = []
         self.input_queue = queue.Queue()
 
@@ -69,7 +69,89 @@ class Screen:
             try:
                 if not self.input_queue.empty():
                     event = self.input_queue.get()
+                    self._handle_input_event(event)
                 time.sleep(0.01)
+            except Exception as e:
+                print(f"Input processing error: {e}")
+                time.sleep(0.01)
+
+    def _handle_input_event(self, event):
+        if not isinstance(event, dict):
+            return
+        
+        event_type = event.get('type')
+        
+        if sys.platform == 'win32':
+            try:
+                # Get screen resolution
+                screen_width = ctypes.windll.user32.GetSystemMetrics(0)
+                screen_height = ctypes.windll.user32.GetSystemMetrics(1)
+                
+                # Handle keyboard input
+                if event_type in ['keydown', 'keyup']:
+                    key_code = event.get('keyCode', 0)
+                    if key_code:
+                        flags = 0 if event_type == 'keydown' else 2  # KEYEVENTF_KEYUP = 2
+                        ctypes.windll.user32.keybd_event(key_code, 0, flags, 0)
+                    return
+                
+                # Handle mouse input
+                # Get relative coordinates and convert to absolute
+                rel_x = event.get('x', 0.5)
+                rel_y = event.get('y', 0.5)
+                x = int(rel_x * screen_width)
+                y = int(rel_y * screen_height)
+                
+                # Clamp to screen bounds
+                x = max(0, min(screen_width - 1, x))
+                y = max(0, min(screen_height - 1, y))
+                
+                if event_type in ['click', 'mousedown', 'touchstart']:
+                    # Move mouse and click
+                    self._mouse_move(x, y)
+                    time.sleep(0.05)
+                    self._mouse_click(x, y)
+                elif event_type == 'mousemove':
+                    self._mouse_move(x, y)
+                elif event_type == 'wheel':
+                    delta = event.get('deltaY', 0)
+                    self._mouse_scroll(delta)
+            except Exception as e:
+                print(f"Error handling input event: {e}")
+
+    def _mouse_move(self, x, y):
+        if sys.platform == 'win32':
+            try:
+                ctypes.windll.user32.SetCursorPos(x, y)
+            except:
+                pass
+
+    def _mouse_click(self, x, y):
+        if sys.platform == 'win32':
+            try:
+                # Get screen DPI
+                hdc = ctypes.windll.user32.GetDC(0)
+                dpi_x = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)
+                dpi_y = ctypes.windll.gdi32.GetDeviceCaps(hdc, 90)
+                ctypes.windll.user32.ReleaseDC(0, hdc)
+                
+                # Convert to DPI-adjusted coordinates
+                x_dpi = int(x * 65536 / dpi_x * 96)
+                y_dpi = int(y * 65536 / dpi_y * 96)
+                
+                # Simulate left mouse button down
+                ctypes.windll.user32.mouse_event(2, x_dpi, y_dpi, 0, 0)
+                time.sleep(0.05)
+                # Simulate left mouse button up
+                ctypes.windll.user32.mouse_event(4, x_dpi, y_dpi, 0, 0)
+            except:
+                pass
+
+    def _mouse_scroll(self, delta):
+        if sys.platform == 'win32':
+            try:
+                scroll_amount = int(delta * 120)
+                ctypes.windll.user32.mouse_event(0x0800, 0, 0, scroll_amount, 0)
             except:
                 pass
 
